@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MediaShare — Firebase + Drive + Chat</title>
+  <style>
+    /* ---------- dynamic modern UI (concise) ---------- */
+    :root{
+      --accent:#38bdf8; --bg1:#071126; --glass: rgba(255,255,255,0.06);
+      --text:#e6eef8;
+    }
+    :root.light{ --accent:#2563eb; --bg1:#f6f9ff; --glass: rgba(15,23,42,0.04); --text:#071126; }
+
+    *{box-sizing:border-box;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,"Poppins",sans-serif}
+    body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:
+      radial-gradient(1200px 600px at 10% 10%, rgba(99,102,241,0.12), transparent),
+      linear-gradient(180deg,var(--bg1) 0%, #0b1220 100%);color:var(--text)}
+    .app{width:95%;max-width:1100px;background:var(--glass);backdrop-filter:blur(10px);
+      border-radius:18px;padding:18px;box-shadow:0 10px 40px rgba(2,6,23,0.6)}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    h1{font-size:1.15rem;margin:0;display:flex;align-items:center;gap:10px}
+    .controls{display:flex;gap:8px;align-items:center}
+    button, .btn{background:linear-gradient(90deg,var(--accent),#7c3aed);border:none;color:#032047;
+      padding:8px 12px;border-radius:10px;font-weight:600;cursor:pointer;box-shadow:0 6px 20px rgba(3,7,18,0.45)}
+    .ghost{background:transparent;color:var(--text);border:1px solid rgba(255,255,255,0.06);box-shadow:none}
+    main{display:grid;grid-template-columns:1fr 420px;gap:18px;margin-top:14px}
+    @media (max-width:920px){ main{grid-template-columns:1fr} }
+
+    /* Left panel */
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      border-radius:12px;padding:14px;box-shadow:0 8px 30px rgba(2,6,23,0.45)}
+    #drop-zone{border:2px dashed rgba(100,200,255,0.18);padding:26px;border-radius:12px;text-align:center;
+      transition:transform .18s ease,background .18s}
+    #drop-zone.hover{transform:scale(1.02);background:rgba(56,189,248,0.06)}
+    #media-preview{margin-top:14px;display:flex;flex-direction:column;gap:12px}
+    video,img{width:100%;border-radius:10px;max-height:540px;object-fit:contain}
+    audio{width:100%}
+
+    /* Right panel (chat + actions) */
+    .right{display:flex;flex-direction:column;gap:12px}
+    .chat{display:flex;flex-direction:column;gap:10px;height:60vh;min-height:320px}
+    #messages{flex:1;overflow:auto;padding:10px;border-radius:10px;background:rgba(0,0,0,0.12)}
+    .message{background:linear-gradient(90deg,var(--accent),#60a5fa);padding:8px 12px;border-radius:10px;
+      color:#001023;margin-bottom:8px;max-width:80%}
+    .chat-input{display:flex;gap:8px}
+    input[type="text"]{flex:1;padding:10px;border-radius:10px;border:1px solid rgba(255,255,255,0.06);outline:none}
+    .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:0.9rem;color:rgba(255,255,255,0.8)}
+    .small{font-size:0.85rem;color:rgba(255,255,255,0.7)}
+
+    /* file progress */
+    .progress{height:10px;background:rgba(255,255,255,0.06);border-radius:8px;overflow:hidden}
+    .progress > i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),#7c3aed)}
+
+    footer{margin-top:12px;text-align:center;color:rgba(255,255,255,0.6);font-size:0.85rem}
+  </style>
+</head>
+<body>
+  <div class="app" id="app">
+    <header>
+      <h1>🎬 MediaShare — Play • Share • Chat</h1>
+      <div class="controls">
+        <button id="drive-btn" class="btn ghost">📁 Pick from Google Drive</button>
+        <button id="copy-link" class="btn ghost">🔗 Copy Room Link</button>
+        <button id="theme-toggle" class="btn">🌙</button>
+      </div>
+    </header>
+
+    <main>
+      <!-- LEFT: Drop + Preview -->
+      <section class="card">
+        <div id="drop-zone" tabindex="0">
+          <div style="font-weight:600">Drag & Drop media here — or click to browse</div>
+          <div class="small" style="margin-top:8px">Supports: video/*, image/*, audio/* — will upload & generate shareable link</div>
+          <input type="file" id="file-input" style="display:none" />
+        </div>
+
+        <div id="media-preview"></div>
+
+        <div style="margin-top:12px" id="upload-area" hidden>
+          <div class="small">Upload progress</div>
+          <div class="progress" id="prog"><i></i></div>
+        </div>
+      </section>
+
+      <!-- RIGHT: Chat + Info -->
+      <aside class="right">
+        <div class="card chat">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <strong>💬 Group Chat</strong>
+            <div class="meta small">Room: <span id="room-id" style="font-weight:700;margin-left:6px"></span></div>
+          </div>
+
+          <div id="messages"></div>
+
+          <div class="chat-input">
+            <input id="msg-input" type="text" placeholder="Type a message and press Enter..." />
+            <button id="send-btn" class="btn">Send</button>
+          </div>
+        </div>
+
+        <div class="card small">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div style="font-weight:600">Shareable Media</div>
+              <div id="file-link" class="small" style="word-break:break-all;margin-top:6px">No file uploaded yet.</div>
+            </div>
+            <div style="width:120px;text-align:right">
+              <button id="open-link" class="btn ghost" style="display:none">Open</button>
+            </div>
+          </div>
+        </div>
+
+      </aside>
+    </main>
+
+    <footer>Made with ❤️ — Replace <code>FIREBASE_CONFIG</code>, <code>GOOGLE_API_KEY</code>, <code>GOOGLE_CLIENT_ID</code></footer>
+  </div>
+
+  <!-- Firebase modular SDK (browser ES modules) -->
+ <script type="module">
+/* ===== FIREBASE CONFIG ===== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyAu19D5FTpV3C1on3sWZP8a0t4dDffuNEQ",
+  authDomain: "webapp-f8626.firebaseapp.com",
+  projectId: "webapp-f8626",
+  storageBucket: "webapp-f8626.appspot.com",
+  messagingSenderId: "539319698879",
+  appId: "1:539319698879:web:28b271616a0dfa1dec0d0a",
+  measurementId: "G-S1HXVYF5JW"
+};
+
+const GOOGLE_API_KEY = "AIzaSyBzWXIvfLxOUzkF8anXAaHBg8bKXPz5oQY";
+const GOOGLE_CLIENT_ID = "586829477037-4g4j3c046qmk5q2phuih09ttn4rq3kdj.apps.googleusercontent.com";
+
+/* ===== IMPORTS ===== */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-app.js";
+import {
+  getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp,
+  doc, setDoc
+} from "https://www.gstatic.com/firebasejs/12.3.0/firebase-firestore.js";
+import {
+  getStorage, ref as storageRef, uploadBytesResumable, getDownloadURL
+} from "https://www.gstatic.com/firebasejs/12.3.0/firebase-storage.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/12.3.0/firebase-auth.js";
+
+/* ===== INIT ===== */
+const app = initializeApp(FIREBASE_CONFIG);
+const db = getFirestore(app);
+const storage = getStorage(app);
+const auth = getAuth(app);
+signInAnonymously(auth).catch(()=>{});
+
+/* ===== DOM ELEMENTS ===== */
+const drop = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+const mediaPreview = document.getElementById('media-preview');
+const messagesEl = document.getElementById('messages');
+const sendBtn = document.getElementById('send-btn');
+const msgInput = document.getElementById('msg-input');
+const progContainer = document.getElementById('upload-area');
+const progBar = document.querySelector('.progress > i');
+const fileLinkEl = document.getElementById('file-link');
+const openLinkBtn = document.getElementById('open-link');
+const copyBtn = document.getElementById('copy-link');
+const roomIdEl = document.getElementById('room-id');
+const driveBtn = document.getElementById('drive-btn');
+const themeToggle = document.getElementById('theme-toggle');
+
+/* ===== ROOM SETUP ===== */
+
+let ROOM = new URLSearchParams(location.search).get('room');
+if(!ROOM){
+  ROOM = Math.random().toString(36).slice(2,9);
+  // replace URL with proper ?room=
+  history.replaceState(null,'', `${location.pathname}?room=${ROOM}`);
+}
+roomIdEl.textContent = ROOM;
+
+// ===== COPY LINK BUTTON =====
+copyBtn.addEventListener('click', async ()=>{
+  try {
+    // copy absolute URL with ?room=ROOM
+    const url = `${location.origin}${location.pathname}?room=${ROOM}`;
+    await navigator.clipboard.writeText(url);
+    copyBtn.textContent = '✅ Copied';
+    setTimeout(()=> copyBtn.textContent='🔗 Copy Room Link',1600);
+  } catch(e){
+    alert('Clipboard not available');
+  }
+});
+
+/* ===== CHAT ===== */
+const roomMessagesCol = (r) => collection(db, 'rooms', r, 'messages');
+
+const chatQuery = query(roomMessagesCol(ROOM), orderBy('ts'));
+onSnapshot(chatQuery, (snap) => {
+  messagesEl.innerHTML = '';
+  snap.forEach(doc => {
+    const d = doc.data();
+    const el = document.createElement('div');
+    el.className = 'message';
+    const ts = d.ts ? new Date(d.ts.seconds * 1000).toLocaleTimeString() : '';
+    el.innerHTML = `<div style="font-size:0.85rem;margin-bottom:6px;color:rgba(0,0,0,0.55);font-weight:600">${d.name || 'Anon'} • ${ts}</div>
+                    <div>${escapeHtml(d.text)}</div>`;
+    messagesEl.appendChild(el);
+  });
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+});
+
+sendBtn.addEventListener('click', sendMessage);
+msgInput.addEventListener('keypress', (e)=>{ if(e.key === 'Enter') sendMessage(); });
+
+async function sendMessage(){
+  const text = msgInput.value.trim();
+  if(!text) return;
+  await addDoc(roomMessagesCol(ROOM), { text, ts: serverTimestamp(), name: 'Guest' });
+  msgInput.value = '';
+}
+
+/* ===== FILE UPLOAD ===== */
+drop.addEventListener('click', ()=> fileInput.click());
+['dragenter','dragover'].forEach(ev => drop.addEventListener(ev, e=>{ e.preventDefault(); drop.classList.add('hover'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e=>{ e.preventDefault(); drop.classList.remove('hover'); }));
+drop.addEventListener('drop', e=> e.dataTransfer.files[0] && processFileAndUpload(e.dataTransfer.files[0]));
+fileInput.addEventListener('change', e=> e.target.files[0] && processFileAndUpload(e.target.files[0]));
+
+async function processFileAndUpload(file){
+  showLocalPreview(file);
+  progContainer.hidden = false;
+  progBar.style.width = '0%';
+
+  const path = `rooms/${ROOM}/${Date.now()}_${sanitizeFilename(file.name)}`;
+  const sref = storageRef(storage, path);
+  const uploadTask = uploadBytesResumable(sref, file);
+
+  uploadTask.on('state_changed', s=>{
+    progBar.style.width = Math.round((s.bytesTransferred / s.totalBytes) * 100) + '%';
+  });
+
+  try{
+    await uploadTask;
+    const url = await getDownloadURL(sref);
+    await setDoc(doc(db, 'rooms', ROOM), { lastUploaded: serverTimestamp() }, { merge:true });
+    await addDoc(collection(db, 'rooms', ROOM, 'files'), { name:file.name, url, type:file.type, ts:serverTimestamp() });
+
+    fileLinkEl.textContent = url;
+    openLinkBtn.style.display = 'inline-block';
+    openLinkBtn.onclick = ()=> window.open(url, '_blank');
+  }catch(err){ alert('Upload failed: '+err.message); }
+  finally{ progContainer.hidden = true; }
+}
+
+/* ===== VIDEO SYNC ===== */
+const syncCol = collection(db, 'rooms', ROOM, 'sync');
+let lastSyncSender = null;
+
+function setupVideoSync() {
+  const video = mediaPreview.querySelector('video');
+  if (!video || video._syncSetup) return;
+  video._syncSetup = true;
+
+  video.addEventListener('play', () => sendSyncEvent('play', video.currentTime));
+  video.addEventListener('pause', () => sendSyncEvent('pause', video.currentTime));
+  video.addEventListener('seeked', () => sendSyncEvent('seek', video.currentTime));
+}
+
+async function sendSyncEvent(type, time){
+  lastSyncSender = ROOM + '_' + Math.random().toString(36).slice(2,7);
+  await addDoc(syncCol, { type, time, ts:serverTimestamp(), sender:lastSyncSender });
+}
+
+onSnapshot(syncCol, snap=>{
+  snap.docChanges().forEach(change=>{
+    if(change.type==='added'){
+      const d = change.doc.data();
+      if(d.sender===lastSyncSender) return;
+      const video = mediaPreview.querySelector('video');
+      if(!video) return;
+      if(d.type==='play') video.currentTime=d.time, video.play();
+      if(d.type==='pause') video.currentTime=d.time, video.pause();
+      if(d.type==='seek') video.currentTime=d.time;
+    }
+  });
+});
+
+/* ===== LOCAL PREVIEW (merged, single definition) ===== */
+function showLocalPreview(fileOrUrl){
+  mediaPreview.innerHTML='';
+  let url=(typeof fileOrUrl==='string')?fileOrUrl:URL.createObjectURL(fileOrUrl);
+  const type=(typeof fileOrUrl==='string')?'':fileOrUrl.type;
+
+  if(type.startsWith('video') || /\.(mp4|webm|ogg)$/i.test(url)){
+    const v=document.createElement('video');
+    v.controls=true; v.src=url; v.autoplay=false;
+    mediaPreview.appendChild(v);
+    setTimeout(setupVideoSync,300);
+  } else if(type.startsWith('image') || /\.(png|jpe?g|gif|webp)$/i.test(url)){
+    const i=document.createElement('img'); i.src=url; mediaPreview.appendChild(i);
+  } else if(type.startsWith('audio') || /\.(mp3|wav|ogg)$/i.test(url)){
+    const a=document.createElement('audio'); a.controls=true; a.src=url; mediaPreview.appendChild(a);
+  } else {
+    const p=document.createElement('div'); p.textContent='Preview not available for this type. Link: '+url;
+    mediaPreview.appendChild(p);
+  }
+}
+
+/* ===== COPY LINK ===== */
+copyBtn.addEventListener('click', async ()=>{
+  await navigator.clipboard.writeText(location.href);
+  copyBtn.textContent='✅ Copied';
+  setTimeout(()=>copyBtn.textContent='🔗 Copy Room Link',1500);
+});
+
+/* ===== UTILS ===== */
+function sanitizeFilename(n){ return n.replace(/[^\w.\-() ]+/g,'_').slice(0,140); }
+function escapeHtml(s){ return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* ===== THEME ===== */
+function applyTheme(t){
+  if(t==='light') document.documentElement.classList.add('light'), themeToggle.textContent='🌞';
+  else document.documentElement.classList.remove('light'), themeToggle.textContent='🌙';
+  localStorage.setItem('theme',t);
+}
+themeToggle.addEventListener('click',()=>applyTheme(localStorage.getItem('theme')==='light'?'dark':'light'));
+applyTheme(localStorage.getItem('theme')||'dark');
+
+/* ===== GOOGLE DRIVE PICKER (lazy loaded) ===== */
+let oauthToken=null, pickerApiLoaded=false;
+function loadGapiAndPicker(){
+  const s=document.createElement('script');
+  s.src='https://apis.google.com/js/api.js';
+  s.onload=()=>gapi.load('client:auth2', initGapi);
+  document.body.appendChild(s);
+}
+async function initGapi(){
+  try{
+    await gapi.client.init({ apiKey:GOOGLE_API_KEY, clientId:GOOGLE_CLIENT_ID, scope:'https://www.googleapis.com/auth/drive.readonly' });
+    const auth2=gapi.auth2.getAuthInstance();
+    if(!auth2.isSignedIn.get()) await auth2.signIn();
+    oauthToken=auth2.currentUser.get().getAuthResponse().access_token;
+    gapi.load('picker',{'callback':()=>{pickerApiLoaded=true;openPicker();}});
+  }catch(err){ alert('GAPI init error: '+err.message); }
+}
+function openPicker(){
+  if(!pickerApiLoaded||!oauthToken){ alert('Picker not ready yet.'); return; }
+  const view=new google.picker.DocsView(google.picker.ViewId.DOCS).setIncludeFolders(true);
+  const picker=new google.picker.PickerBuilder()
+    .addView(view)
+    .setOAuthToken(oauthToken)
+    .setDeveloperKey(GOOGLE_API_KEY)
+    .setCallback(pickerCallback)
+    .build();
+  picker.setVisible(true);
+}
+function pickerCallback(data){
+  if(data.action===google.picker.Action.PICKED){
+    const doc=data.docs[0];
+    const fileUrl=doc.url||`https://drive.google.com/uc?export=view&id=${doc.id}`;
+    showLocalPreview(fileUrl);
+    fileLinkEl.textContent=fileUrl;
+    openLinkBtn.style.display='inline-block';
+    openLinkBtn.onclick=()=>window.open(fileUrl,'_blank');
+  }
+}
+driveBtn.addEventListener('click',loadGapiAndPicker);
+file:///E:/project/project/home.html/home.html?room=9tni0x6
+</script>
+</body>
+</html>
